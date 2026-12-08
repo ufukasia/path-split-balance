@@ -27,7 +27,7 @@ The name is the method, without the jargon:
 3. **Balance.** Move work between routes when one platform has drawn the short straw.
 4. **Improve.** Keep searching for as much—or as little—time as is available.
 
-For the harvesting simulations, PSB-MT/R adds bin-capacity trips, estimated service times, and replanning when a platform returns to the station.
+For the harvesting simulations, PSB-MT/R splits the tour into one contiguous block per platform, cuts each block into bin-capacity trips, and replans whenever a platform returns to the station. Contiguous blocks keep neighbouring platforms, and their tethered drones, out of each other’s way.
 
 ![Six planning regions over a simulated orchard](docs/images/fleet-regions.jpg)
 
@@ -77,8 +77,8 @@ The first call may spend a few seconds compiling Numba kernels. Later calls are 
 ## Where to look in the code
 
 - **[`mtsp/mm.py`](mtsp/mm.py)** — the main PSB planner and its anytime improvement search.
-- **[`mtsp/mtr.py`](mtsp/mtr.py)** — the capacity-aware harvesting extension.
-- **[`sim/grid_sim.py`](sim/grid_sim.py)** — the event-based orchard mission.
+- **[`mtsp/mtr.py`](mtsp/mtr.py)** and **[`mtsp/gridplan.py`](mtsp/gridplan.py)** — the harvesting extension (block-first split and capacitated trips).
+- **[`sim/grid_sim.py`](sim/grid_sim.py)** and **[`sim/platform_sim.py`](sim/platform_sim.py)** — the event-based orchard missions (grid-planted and Tall Spindle).
 - **[`experiments/`](experiments/)** — benchmark drivers and the scripts that generate the paper’s numbers.
 - **[`blender/`](blender/)** — the scene and video-generation code.
 
@@ -96,6 +96,20 @@ python experiments/make_numbers.py --prag-tr-quality
 ```
 
 The generated tables and LaTeX macros appear in `generated/`.
+
+</details>
+
+<details>
+<summary><strong>Revised harvesting experiments (December 2026)</strong></summary>
+
+The revised manuscript adds platform interactions to the harvesting simulations: an 8 m separation rule between platforms serving at the same time, variable picking times, and a limited number of bin-exchange bays. It compares PSB-MT/R with row-band baselines that replan as often as it does.
+
+- **Development and test seeds.** The block-first split was designed on seeds 11–13 and then frozen. The SHA-1 checksums of the five frozen files (`mtsp/mt.py`, `mtsp/mtr.py`, `mtsp/gridplan.py`, `sim/grid_sim.py`, `sim/platform_sim.py`) are recorded in [`experiments/results_r1/r1_dondurma.json`](experiments/results_r1/r1_dondurma.json). Every reported result was obtained once on test seeds 1–5.
+- **Running the grid.** `experiments/r1_factorial.py --ayar <setting> --tur <grid|rows> --kollar psb_b --dondurulmus` runs PSB-MT/R on the test seeds only if the checksums of the frozen files still match. The queue scripts `experiments/r1_*_kuyruk.sh` list the exact calls; set `PYTHON` to your interpreter.
+- **Summaries.** `experiments/r1_kapi.py r1` (comparison with each baseline), `experiments/r1_yavas_ozet.py` (22 s per attempt), `experiments/r1_sens.py` (sensitivity), `experiments/r1_timing_lb.py` (planning time and the inter-row-lock lower bound). The outputs used in the manuscript are in [`experiments/results_r1/`](experiments/results_r1/).
+- **Tables and macros.** `experiments/r1_numbers.py --yaz` writes the manuscript tables and LaTeX macros to `generated/` (or to the folder in `PSB_PAPER_DIR`).
+
+Recorded mission times include the measured wall-clock time of the first plan, so a rerun differs from the stored record by that time (well under a second); all integer counters and harvested shares are reproduced exactly.
 
 </details>
 

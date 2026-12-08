@@ -1,0 +1,13 @@
+{
+ "zaman": "2026-12-07 18:30:44",
+ "yontem": "psb_b",
+ "sha1": {
+  "mtsp/mt.py": "63aaace8b1e6e27195ce44b4bbcecfa9808e7edd",
+  "mtsp/mtr.py": "dc34a00f9a6fc9ba5c33fdad058e3f2d6336299a",
+  "mtsp/gridplan.py": "f6edf74ba03a517e564a5a25d1a088c5ae44c73c",
+  "sim/grid_sim.py": "ed1ea3c972353f2b496774ff4b0768b01afe7d43",
+  "sim/platform_sim.py": "f31da3686945a47d5f9bc8d11486af77ded508bf"
+ },
+ "onceki": "r1_dondurma_1.json (2026-12-07 14:00:59)",
+ "not": "Dondurma 2: yalniz degerlendirme sonekleri eklendi ('+static', '+d<L>'; sim/grid_sim.py ve sim/platform_sim.py). psb_b yolu degismedi: gerileme 60/60 ve 48/48; 15 sinama psb_b kaydi (r1_grid_full, r1_rows_fullp) birebir yeniden uretildi."
+}

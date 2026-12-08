@@ -1,0 +1,42 @@
+
+== grid slowk: kume=50 tohum=[1, 2, 3, 4, 5] nan=0 k~46.3
+  gorev h: greedy=10.22 kd=7.76 kdsteal=7.22 psb=10.05 psb_b=7.63 psb_static=10.10 rowblock=8.00 rowblock_r=8.22 rowblock_rr=7.56
+  bekleme pl-sa: greedy=45.9 kd=26.2 kdsteal=29.5 psb=40.3 psb_b=47.7 psb_static=37.4 rowblock=50.2 rowblock_r=50.1 rowblock_rr=56.3
+  hasat: greedy=0.6791 kd=0.6761 kdsteal=0.6760 psb=0.6781 psb_b=0.6780 psb_static=0.6696 rowblock=0.6723 rowblock_r=0.6782 rowblock_rr=0.6782
+  psb_b - rowblock_r     -7.2 [ -10.3,  -4.0] hizli 38/50
+  psb_b - rowblock_rr    -0.1 [  -7.0,  +6.7] hizli 22/50
+  psb_b - greedy        -25.3 [ -28.8, -21.8] hizli 50/50
+  psb_b - kdsteal        +5.4 [  -0.6, +11.3] hizli 19/50
+  psb_b - rowblock       -4.7 [  -8.7,  -0.8] hizli 33/50
+  psb_b - psb           -24.2 [ -29.5, -18.9] hizli 50/50
+
+== grid slow: kume=50 tohum=[1, 2, 3, 4, 5] nan=0 k~13.9
+  gorev h: greedy=20.00 kd=17.62 kdsteal=16.55 psb=18.10 psb_b=15.89 psb_static=18.72 rowblock=17.31 rowblock_r=17.87 rowblock_rr=16.20
+  bekleme pl-sa: greedy=41.5 kd=3.7 kdsteal=4.6 psb=21.3 psb_b=9.1 psb_static=21.7 rowblock=11.8 rowblock_r=11.7 rowblock_rr=13.9
+  hasat: greedy=0.6789 kd=0.6759 kdsteal=0.6757 psb=0.6783 psb_b=0.6786 psb_static=0.6704 rowblock=0.6705 rowblock_r=0.6782 rowblock_rr=0.6779
+  psb_b - rowblock_r    -10.7 [ -14.5,  -6.9] hizli 46/50
+  psb_b - rowblock_rr    -1.9 [  -4.1,  +0.4] hizli 38/50
+  psb_b - greedy        -20.3 [ -23.4, -17.2] hizli 48/50
+  psb_b - kdsteal        -4.7 [  -7.1,  -2.2] hizli 40/50
+  psb_b - rowblock       -7.2 [ -10.9,  -3.4] hizli 45/50
+  psb_b - psb           -12.2 [ -15.6,  -8.8] hizli 47/50
+
+== rows slowk: kume=40 tohum=[1, 2, 3, 4, 5] nan=0 k~74.2
+  gorev h: greedy=9.08 psb=8.59 psb_b=7.36 rowblock=7.20 rowblock_r=7.41 rowblock_rr=6.94 static=8.40
+  bekleme pl-sa: greedy=15.7 psb=10.0 psb_b=18.5 rowblock=3.2 rowblock_r=3.2 rowblock_rr=24.8 static=6.1
+  hasat: greedy=0.6804 psb=0.6804 psb_b=0.6795 rowblock=0.6744 rowblock_r=0.6794 rowblock_rr=0.6793 static=0.6710
+  psb_b - rowblock_r     -0.0 [  -7.0,  +7.0] hizli 24/40
+  psb_b - rowblock_rr    +6.1 [  -2.5, +14.7] hizli 15/40
+  psb_b - greedy        -19.1 [ -26.9, -11.2] hizli 36/40
+  psb_b - rowblock       +3.0 [  -4.6, +10.7] hizli 22/40
+  psb_b - psb           -13.5 [ -19.8,  -7.1] hizli 33/40
+
+== rows slow: kume=40 tohum=[1, 2, 3, 4, 5] nan=0 k~21.8
+  gorev h: greedy=19.34 psb=18.33 psb_b=17.28 rowblock=18.54 rowblock_r=19.11 rowblock_rr=17.26 static=18.69
+  bekleme pl-sa: greedy=17.8 psb=7.5 psb_b=4.8 rowblock=0.0 rowblock_r=0.0 rowblock_rr=10.0 static=4.4
+  hasat: greedy=0.6792 psb=0.6805 psb_b=0.6792 rowblock=0.6713 rowblock_r=0.6779 rowblock_rr=0.6781 static=0.6693
+  psb_b - rowblock_r    -10.2 [ -12.9,  -7.4] hizli 38/40
+  psb_b - rowblock_rr    -0.1 [  -2.0,  +1.9] hizli 20/40
+  psb_b - greedy        -11.3 [ -15.0,  -7.6] hizli 38/40
+  psb_b - rowblock       -6.8 [  -8.8,  -4.9] hizli 33/40
+  psb_b - psb            -6.1 [  -9.0,  -3.3] hizli 35/40

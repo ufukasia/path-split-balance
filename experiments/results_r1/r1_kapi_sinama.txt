@@ -1,0 +1,50 @@
+
+===== grid: tam model (full), 50 kosum =====
+gorev [h]: psb_b 5.081  psb 5.777  rowblock_r 6.103  rowblock_rr 5.797  greedy 6.364  kdsteal 5.633  rowblock 5.568  ortools1 5.812
+K1 psb_b - rowblock_r    -16.5 [ -22.2, -10.7]  hasat -0.04 yp  hizli 49/50 (g=10) | ilk gecis -13.0, seyrek -19.9 -> GECTI
+K1 psb_b - rowblock_rr   -13.5 [ -18.5,  -8.5]  hasat -0.02 yp  hizli 50/50 (g=10) | ilk gecis -8.0, seyrek -18.9 -> GECTI
+K1 psb_b - greedy        -20.2 [ -22.6, -17.7]  hasat -0.05 yp  hizli 50/50 (g=10) | ilk gecis -19.0, seyrek -21.3 -> GECTI
+K1 psb_b - kdsteal       -10.8 [ -15.7,  -5.8]  hasat +0.28 yp  hizli 47/50 (g=10) | ilk gecis -5.5, seyrek -16.0 -> GECTI
+K1 psb_b - ortools1      -12.9 [ -15.4, -10.4]  hasat -0.09 yp  hizli 49/50 (g=10) -> GECTI
+K2 temel model psb_b - rowblock_r    -16.9 [ -22.7, -11.2]  hasat -0.04 yp  hizli 50/50 (g=10)
+K2 temel model psb_b - rowblock_rr   -12.8 [ -17.0,  -8.6]  hasat -0.08 yp  hizli 50/50 (g=10)
+K2 temel model psb_b - greedy         -9.7 [ -13.1,  -6.3]  hasat -0.13 yp  hizli 49/50 (g=10)
+K2 temel model psb_b - kdsteal       -10.9 [ -16.1,  -5.6]  hasat +0.25 yp  hizli 50/50 (g=10)
+K2 temel model psb_b - ortools1       -5.3 [  -8.1,  -2.6]  hasat -0.05 yp  hizli 44/50 (g=10)
+K3 cakisma beklemesi [pl-sa]: psb_b 1.78, rowblock_rr 3.09, psb 5.46 (oran 0.58; esik 1.25) -> GECTI
+K3 ablasyon: psb - rowblock_rr   -1.1 [  -5.1,  +2.9]  hasat +0.00 yp  hizli 24/50 (g=10) -> bu ailede K1 kosulu saglanmiyor
+   ablasyon zinciri: psb_b - psb_c    -11.3 [ -14.6,  -8.1]  hasat -0.01 yp  hizli 50/50 (g=10)
+   ablasyon zinciri: psb_b - psb_cs   -11.3 [ -15.0,  -7.5]  hasat -0.01 yp  hizli 48/50 (g=10)
+   psb_b - psb (tam model)  -12.4 [ -14.8, -10.1]  hasat -0.02 yp  hizli 50/50 (g=10)
+K4 temel model psb_b - psb   -3.6 [  -6.3,  -1.0]  hasat -0.05 yp  hizli 41/50 (g=10) -> GECTI
+   ek ayar var  : psb_b - rowblock_rr  -10.8 [ -15.3,  -6.4]  hasat +0.04 yp  hizli 50/50 (g=10) | - rowblock_r -17.4 | - psb -5.7 | - rowblock -7.3
+   ek ayar bay  : psb_b - rowblock_rr  -13.5 [ -17.8,  -9.3]  hasat -0.09 yp  hizli 50/50 (g=10) | - rowblock_r -16.5 | - psb -3.6 | - rowblock -5.5
+   ek ayar sep  : psb_b - rowblock_rr  -13.1 [ -18.0,  -8.2]  hasat -0.05 yp  hizli 50/50 (g=10) | - rowblock_r -15.7 | - psb -12.6 | - rowblock -6.7
+
+===== rows: tam model (fullp), 40 kosum =====
+gorev [h]: psb_b 5.447  psb 5.621  rowblock_r 6.239  rowblock_rr 5.665  greedy 6.032  rowblock 5.753  ortools1 5.814
+K1 psb_b - rowblock_r    -13.1 [ -17.3,  -8.9]  hasat -0.09 yp  hizli 39/40 (g=8) | ilk gecis -10.4, seyrek -15.8 -> GECTI
+K1 psb_b - rowblock_rr    -4.8 [  -8.5,  -1.2]  hasat -0.06 yp  hizli 30/40 (g=8) | ilk gecis -1.6, seyrek -8.0 -> GECTI
+K1 psb_b - greedy        -10.9 [ -16.0,  -5.8]  hasat -0.09 yp  hizli 37/40 (g=8) | ilk gecis -5.7, seyrek -16.2 -> GECTI
+K1 psb_b - ortools1       -6.8 [ -10.1,  -3.4]  hasat -0.13 yp  hizli 34/40 (g=8) -> GECTI
+K2 temel model psb_b - rowblock_r    -14.8 [ -17.9, -11.7]  hasat -0.05 yp  hizli 40/40 (g=8)
+K2 temel model psb_b - rowblock_rr    -8.6 [ -11.9,  -5.3]  hasat -0.02 yp  hizli 40/40 (g=8)
+K2 temel model psb_b - greedy        -10.1 [ -15.3,  -5.0]  hasat -0.10 yp  hizli 40/40 (g=8)
+K2 temel model psb_b - ortools1       -6.2 [  -9.3,  -3.2]  hasat -0.15 yp  hizli 38/40 (g=8)
+K3 cakisma beklemesi [pl-sa]: psb_b 1.25, rowblock_rr 2.09, psb 2.14 (oran 0.60; esik 1.25) -> GECTI
+K3 ablasyon: psb - rowblock_rr   -0.8 [  -4.4,  +2.8]  hasat +0.03 yp  hizli 23/40 (g=8) -> bu ailede K1 kosulu saglanmiyor
+   ablasyon zinciri: psb_b - psb_c     -4.6 [  -8.0,  -1.2]  hasat -0.07 yp  hizli 32/40 (g=8)
+   ablasyon zinciri: psb_b - psb_cs    -5.4 [  -8.7,  -2.0]  hasat -0.06 yp  hizli 32/40 (g=8)
+   psb_b - psb (tam model)   -3.8 [  -6.1,  -1.4]  hasat -0.09 yp  hizli 29/40 (g=8)
+K4 temel model psb_b - psb   -3.9 [  -6.3,  -1.5]  hasat -0.06 yp  hizli 32/40 (g=8) -> GECTI
+   ek ayar var  : psb_b - rowblock_rr   -5.0 [  -7.9,  -2.1]  hasat -0.08 yp  hizli 37/40 (g=8) | - rowblock_r -16.6 | - psb -3.9 | - rowblock -8.8
+   ek ayar bay  : psb_b - rowblock_rr   -9.6 [ -13.3,  -5.9]  hasat -0.00 yp  hizli 40/40 (g=8) | - rowblock_r -14.6 | - psb -3.8 | - rowblock -6.8
+   ek ayar sep  : psb_b - rowblock_rr   -0.2 [  -2.6,  +2.1]  hasat -0.06 yp  hizli 22/40 (g=8) | - rowblock_r -0.0 | - psb -20.3 | - rowblock +3.6
+   ek ayar prox : psb_b - rowblock_rr   -5.6 [  -8.0,  -3.2]  hasat +0.01 yp  hizli 38/40 (g=8) | - rowblock_r -11.2 | - psb -2.8 | - rowblock -3.0
+   ek ayar full : psb_b - rowblock_rr   +1.9 [  -3.0,  +6.7]  hasat -0.03 yp  hizli 16/40 (g=8) | - rowblock_r -0.6 | - psb -17.5 | - rowblock +4.3
+
+===== KAPI =====
+K1 rakibe ustunluk : kare dikim GECTI, Tall Spindle GECTI
+K2 genelleme       : kare dikim GECTI, Tall Spindle GECTI
+K3 mekanizma       : bekleme GECTI; ablasyon (en az bir ailede psb K1'i saglamiyor) GECTI
+K4 zarar vermeme   : kare dikim GECTI, Tall Spindle GECTI

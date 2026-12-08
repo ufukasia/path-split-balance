@@ -44,6 +44,8 @@ P = dict(
     REC=0.85, PREC=0.88, P_SUCC=0.80, T_PICK=6.0, M_DRONES=4, T_STOP=20.0,
     V_PLAT=100.0, T_TURN=20.0,
     Q=2300.0, T_BIN=120.0,
+    # R1 model genisletmeleri (0 = kapali): degisken hasat suresi, kablo calisma alani ayrimi, istasyon kuyrugu
+    PICK_CV=0.0, PICK_TREE_SD=0.0, DRONE_SPLIT=0, D_SEP=0.0, N_BAYS=0,
 )
 
 
@@ -161,14 +163,62 @@ def rowblock_trips(F, idx, s, d, k, Q):
     return out
 
 
+def _cut(seq, d, Q):
+    trips, cur, load = [], [], 0.0
+    for q in seq:
+        if cur and load + d[q] > Q:
+            trips.append(np.array(cur, np.int64))
+            cur, load = [], 0.0
+        cur.append(int(q))
+        load += d[q]
+    if cur:
+        trips.append(np.array(cur, np.int64))
+    return trips
+
+
+def band_of(F, n, idx, s, k):
+    """Sabit sira bantlari: baslangictaki hedef agaclar (idx) rowblock_trips ile
+    AYNI yilan sirasi ve ayni esit-is kesimiyle k banda bolunur (ilk plan statik
+    sira bantlariyla birebir ayni olur). Baslangicta hedef olmayan agaclar, sonradan
+    kameralarla ortaya cikarsa, cercevede en yakin hedef agacin bandina ve onun
+    hemen arkasina yerlesir. Doner: (bant, sira konumu)."""
+    g = G.serpentine(F, idx, None, (F.su0, F.sv0))
+    cum = np.cumsum(s[g]) / max(s[g].sum(), 1e-9)
+    grp = np.minimum((cum * k - 1e-9).astype(int), k - 1)
+    band = np.zeros(n, np.int64)
+    pos = np.zeros(n, float)
+    band[g] = grp
+    pos[g] = np.arange(len(g))
+    rest = np.setdiff1d(np.arange(n), g)
+    if len(rest) and len(g):
+        from scipy.spatial import cKDTree
+        _, nn = cKDTree(np.c_[F.U[g], F.V[g]]).query(np.c_[F.U[rest], F.V[rest]])
+        band[rest] = grp[nn]
+        pos[rest] = nn + 0.5
+    return band, pos
+
+
+def band_trips(band, pos, idx, d, k, Q):
+    """Sabit bantlarda yeniden planlama: her platform kendi bandinin KALAN
+    agaclarini yilan sirasinda, guncel tahminle kasa seferlerine boler."""
+    out = []
+    for j in range(k):
+        seq = idx[band[idx] == j]
+        out.append(_cut(seq[np.argsort(pos[seq], kind="stable")], d, Q))
+    return out
+
+
 # --------------------------------------------------------------------------
 # Simulasyon
 # --------------------------------------------------------------------------
-def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
+def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False, curve=False):
     """planner 'ad@oracle': gercek cerceve verilir; 'ad@axis0': cerceve kestirilmez
     (theta = 0, harita ekseni)."""
     rng = np.random.default_rng(seed + 1000)
     Ft, Fe = o["Ftrue"], (o["Ftrue"] if oracle_frame else o["Fest"])
+    xstatic = planner.endswith("+static")      # degerlendirme soneki: ayni planlayici, yeniden planlama yok
+    if xstatic:
+        planner = planner[:-len("+static")]
     if "@" in planner:
         planner, fr = planner.split("@")
         if fr == "oracle":
@@ -196,6 +246,62 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
     ripe_total = int(R.sum())
     kd = None
     failed = [False]
+    bands = [None]
+    tour = [None, None]                      # [sabitlenen eksen, son secilen eksen]
+    cur_stops = [[] for _ in range(k)]       # surmekte olan seferin duraklari: (bitis ani, agac)
+    st["tour_plans"] = 0
+    st["tour_flips"] = 0
+    cv = [] if curve else None
+
+    # ---- R1 model genisletmeleri (hepsi varsayilan KAPALI; kapaliyken eski sonuc birebir) ----
+    # Ayri rastgele akis: meyve/tespit cekilisleri (rng) temel durumla ayni kalir (ortak rastgele sayilar).
+    rng2 = np.random.default_rng(seed + 2000)
+    cvp, tsd, split = float(p.get("PICK_CV", 0.0)), float(p.get("PICK_TREE_SD", 0.0)), bool(p.get("DRONE_SPLIT", 0))
+    var = cvp > 0 or tsd > 0 or split
+    # agac/durak duzeyi yavaslik carpani (ortalamasi 1 olan log-normal): tac yogunlugu, erisim zorlugu
+    tmult = np.exp(rng2.normal(-0.5 * tsd * tsd, tsd, n)) if tsd > 0 else np.ones(n)
+    nbay = int(p.get("N_BAYS", 0))
+    bay = np.zeros(max(nbay, 1))
+    st["wait_conf"] = 0.0
+    st["wait_bay"] = 0.0
+    st["n_conf"] = 0
+
+    def pick_time(att, f):
+        """Durakta toplama suresi [s]: denemeler M drone'a rastgele dagilir (DRONE_SPLIT), her deneme
+        suresi ortalamasi T_PICK, degisim katsayisi PICK_CV olan gamma; durak en yavas drone bitince biter."""
+        M = int(p["M_DRONES"])
+        if att <= 0:
+            return 0.0
+        cnt = rng2.multinomial(att, np.full(M, 1.0 / M)) if split else None
+
+        def tsum(c):
+            return float(rng2.gamma(c / (cvp * cvp), p["T_PICK"] * cvp * cvp)) if cvp > 0 else c * p["T_PICK"]
+        if cnt is None:
+            base = tsum(att) / M
+        else:
+            base = max(tsum(int(c)) for c in cnt if c > 0)
+        return base * float(tmult[f])
+
+    dsep = float(p.get("D_SEP", 0.0))
+    resv = []                                # (t0, t1, x, y, platform): hizmet duraklarinin calisma alani rezervasyonlari
+
+    def wait_conf(j, f, t0, dur, oth):
+        """Kablo calisma alani ayrimi: baska bir platform D_SEP icinde hizmet verirken bu durakta
+        hizmete baslanmaz; cakisma bitene kadar beklenir (sefer cikis sirasina gore rezervasyon)."""
+        x, y = o["trees"][f]
+        s = t0
+        if len(oth):
+            m = np.hypot(oth[:, 2] - x, oth[:, 3] - y) < dsep
+            near = oth[m]
+            moved = True
+            while moved:
+                moved = False
+                for a_, b_ in near[:, :2]:
+                    if s < b_ and s + dur > a_:
+                        s = float(b_)
+                        moved = True
+        resv.append((s, s + dur, x, y, j))
+        return s - t0
 
     def alive():
         return ~done & ~reserved & (est >= p["R_MIN"])
@@ -260,10 +366,61 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
                     reserved[r] = False
             return start
         av = np.array([max(0.0, (ret[j] + tb if state[j] == "flying" else now) - start) for j in range(k)])
-        if planner == "rowblock":
+        if planner in ("rowblock", "rowblock_rr"):
+            # rowblock: tek plan (statik); rowblock_rr: her donuste kalan is yeniden bantlanir
             res, dt = timed(lambda: rowblock_trips(Fe, idx, s_all, d_all, k, Q))
-        elif planner == "psb":
+        elif planner == "rowblock_r":
+            # sabit bantlar (ilk planda), her donuste bant ici seferler guncel tahminle yeniden kesilir
+            def _bands():
+                if bands[0] is None:
+                    bands[0] = band_of(Fe, n, idx, s_all, k)
+                return band_trips(bands[0][0], bands[0][1], idx, d_all, k, Q)
+            res, dt = timed(_bands)
+        elif planner in ("psb", "psb_static"):
             res, dt = timed(lambda: G.psb_global(Fe, idx, s_all, d_all, v, Q, k, av, tb))
+        elif planner in ("psb_c", "psb_cs"):
+            # psb_c: bitisik blok atamasi; psb_cs: ayrica dev tur ekseni ilk planda secilir ve sabit kalir
+            def _pc():
+                o_ = []
+                r_ = G.psb_global(Fe, idx, s_all, d_all, v, Q, k, av, tb, contig=True,
+                                  axis_fix=(tour[0] if planner == "psb_cs" else None), out=o_)
+                st["tour_plans"] += 1
+                st["tour_flips"] += tour[1] is not None and o_[0] != tour[1]
+                tour[1] = o_[0]
+                if tour[0] is None:
+                    tour[0] = o_[0]
+                return r_
+            res, dt = timed(_pc)
+        elif planner in ("psb_b", "psb_bp"):
+            # blok-once PSB: tur ekseni sabit; psb_bp ayrica surmekte olan seferlerin ayrim bolgesini kilitler
+            def _pb():
+                o_, pin = [], None
+                if planner == "psb_bp" and dsep > 0:
+                    pin = np.full(n, -1, np.int64)
+                    for i in range(k):
+                        if state[i] == "flying":
+                            fut = [f for te, f in cur_stops[i] if te > now]
+                            for lst in (kdt.query_ball_point(o["trees"][fut], dsep) if fut else ()):
+                                pin[lst] = i
+                r_ = G.psb_blocks(Fe, idx, s_all, d_all, v, Q, k, av, tb, axis_fix=tour[0], out=o_, pin=pin)
+                st["tour_plans"] += 1
+                if tour[0] is None:
+                    tour[0] = o_[0]
+                return r_
+            res, dt = timed(_pb)
+        elif planner in ("psb_o", "psb_oz"):
+            # capa sirali blok-once PSB; psb_oz ayrica capanin ayrim bolgesini sahibine kilitler
+            def _po():
+                o_ = []
+                anc = {i: cur_stops[i][-1][1] for i in range(k) if cur_stops[i]}
+                fly = {i for i in range(k) if state[i] == "flying"}
+                r_ = G.psb_owner(Fe, idx, s_all, d_all, v, Q, k, av, tb, anc, fly, axis_fix=tour[0], out=o_,
+                                 zone=(dsep if planner == "psb_oz" else 0.0))
+                st["tour_plans"] += 1
+                if tour[0] is None:
+                    tour[0] = o_[0]
+                return r_
+            res, dt = timed(_po)
         elif planner.startswith("ortools"):
             T = float(planner[7:])
 
@@ -341,8 +498,13 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
         reserved[route] = True
         st["trips"] += 1
         cur_rem[j] = float(np.sum(svc_est(est[route], p)))
+        if dsep > 0:
+            resv[:] = [r for r in resv if r[1] > t]          # biten rezervasyonlar atilir
+            oth = np.array([r[:4] for r in resv if r[4] != j], float).reshape(-1, 4)
         tt, load, cur = 0.0, 0.0, -1
         pth = [(t, -1)]
+        prev_stops = cur_stops[j]
+        cur_stops[j] = []
         for f in route:
             if load >= Q:
                 break
@@ -364,7 +526,12 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
                 ok_u = int(min(room - ok_r, round(ok_u * frac)))
                 st["partial"] += 1
             att = int(round((det + fp) * frac))
-            dt = p["T_STOP"] + p["T_PICK"] * att / p["M_DRONES"]
+            dt = p["T_STOP"] + (pick_time(att, f) if var else p["T_PICK"] * att / p["M_DRONES"])
+            if dsep > 0:
+                wc = wait_conf(j, f, t + tt, dt, oth)
+                tt += wc
+                st["wait_conf"] += wc
+                st["n_conf"] += wc > 0
             pth.append((t + tt, f))
             tt += dt
             st["service_s"] += dt
@@ -375,12 +542,17 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
             load += ok_r + ok_u
             if picks is not None:
                 picks.append((round(t + tt, 1), int(f), int(ok_r), int(ok_u), int(j)))
+            if cv is not None:
+                cv.append((t + tt, int(ok_r)))
+            cur_stops[j].append((t + tt, f))
             pth.append((t + tt, f))
             if frac < 1.0:
                 heapq.heappush(obs, (t + tt, f, float(R[f])))
                 break
             done[f] = True
             est[f] = 0.0
+        if not cur_stops[j]:
+            cur_stops[j] = prev_stops                 # duraksiz sefer: capa onceki seferde kalir
         back = tdist(cur, -1) if cur >= 0 else 0.0
         tt += back / v
         st["travel_s"] += back / v
@@ -397,18 +569,24 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
     st["first_plan"] = end0
     for j in range(k):
         depart(j, end0)
-    static = planner == "rowblock"
+    static = planner in ("rowblock", "psb_static") or xstatic
     t_now = end0
     while ev:
         t_now, j = heapq.heappop(ev)
         state[j] = "depot"
         cur_rem[j] = 0.0
+        t_srv = t_now
+        if nbay:                                   # kasa degisim noktasi sayisi sinirli: ilk gelen ilk hizmet
+            b = int(np.argmin(bay))
+            t_srv = max(t_now, float(bay[b]))
+            bay[b] = t_srv + tb
+            st["wait_bay"] += t_srv - t_now
         if static:
-            dep = t_now + tb
+            dep = t_srv + tb
         else:
             end = plan(t_now, [j])
-            dep = max(t_now + tb, end)
-            st["wait_plan"] += max(0.0, end - (t_now + tb))
+            dep = max(t_srv + tb, end)
+            st["wait_plan"] += max(0.0, end - (t_srv + tb))
         depart(j, dep)
         if not static:
             for i in range(k):
@@ -429,6 +607,10 @@ def simulate(o, k, planner, seed=1, p=P, log=False, oracle_frame=False):
     st["steals"] = kd.steals if kd is not None else 0
     st["theta_err"] = float(abs(((o["Fest"].theta - o["Ftrue"].theta) + 45) % 90 - 45))
     st["nodes"] = n
+    if cv is not None:
+        cv.sort()
+        st["curve_t"] = [round(c[0], 1) for c in cv]
+        st["curve_r"] = [int(x) for x in np.cumsum([c[1] for c in cv])]
     if log:
         st["trace"] = trace
         st["picks"] = picks

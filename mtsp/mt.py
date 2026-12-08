@@ -140,6 +140,167 @@ def assign(durs, k, avail, t_swap, iters=2000):
     return own, float(mk)
 
 
+def assign_contig(durs, k, avail, t_swap):
+    """Cakismaya duyarli atama: seferler (dev tur sirasinda) k BITISIK bloga bolunur; platform j,
+    j. blogu sirayla yurutur. En buyuk bitis suresi (musaitlik + blok suresi + aradaki kasa
+    degisimleri) ikili arama + acgozlu uzatmayla en kucuklenir (sabit sira ve sabit platform
+    sirasi icin kesin). Doner: (atama listesi, makespan)."""
+    m = len(durs)
+    avail = np.asarray(avail, float)
+    if m == 0:
+        return [[] for _ in range(k)], float(np.max(avail)) if k else 0.0
+
+    def fill(T):
+        q, out = 0, [[] for _ in range(k)]
+        for j in range(k):
+            load, first = avail[j], True
+            while q < m:
+                add = durs[q] + (0.0 if first else t_swap)
+                if load + add > T + 1e-9:
+                    break
+                load += add
+                out[j].append(q)
+                q += 1
+                first = False
+        return out if q == m else None
+
+    lo, hi = 0.0, float(np.max(avail) + np.sum(durs) + t_swap * m)
+    best = fill(hi)
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        r = fill(mid)
+        if r is None:
+            lo = mid
+        else:
+            hi, best = mid, r
+    return best, float(hi)
+
+
+def split_minmax(w, k, avail, pin=None):
+    """Sirali dugum agirliklari w'yi k BITISIK platform bloguna boler; en buyuk (musaitlik + blok
+    toplami) ikili arama + acgozlu uzatmayla en kucuklenir (sabit sira, sabit platform sirasi).
+    pin[q] = j ise q dugumu j platformuna kilitlidir: j'den once gelen platformlar onu gecemez,
+    j onu esik asilsa bile alir. Doner: (kesim konumlari [k+1], esik)."""
+    n = len(w)
+    avail = np.asarray(avail, float)
+    if n == 0:
+        return [0] * (k + 1), float(np.max(avail)) if k else 0.0
+    w = np.asarray(w, float)
+
+    def fill(T):
+        q, cuts = 0, [0]
+        for j in range(k):
+            load = avail[j]
+            while q < n:
+                pj = -1 if pin is None else pin[q]
+                if pj > j:
+                    break
+                if load + w[q] > T + 1e-9 and pj != j:
+                    break
+                load += w[q]
+                q += 1
+            cuts.append(q)
+        return cuts if q == n else None
+
+    lo, hi = 0.0, float(np.max(avail) + np.sum(w))
+    best = fill(hi)
+    if best is None:                         # kilitler sirayla uyusmuyor: kilitsiz bol
+        return split_minmax(w, k, avail, None)
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        r = fill(mid)
+        if r is None:
+            lo = mid
+        else:
+            hi, best = mid, r
+    return best, float(hi)
+
+
+@njit(cache=True, nogil=True)
+def _fill_mm(w, av, pin, T, cuts):
+    n, k, q = len(w), len(av), 0
+    cuts[0] = 0
+    for j in range(k):
+        load = av[j]
+        while q < n:
+            pj = pin[q]
+            if pj > j:
+                break
+            if load + w[q] > T + 1e-9 and pj != j:
+                break
+            load += w[q]
+            q += 1
+        cuts[j + 1] = q
+    return q == n
+
+
+@njit(cache=True, nogil=True)
+def split_minmax_nb(w, av, pin):
+    """split_minmax'in derlenmis hali; pin sira konumu cinsindendir (-1: serbest). Doner: (kesimler, esik)."""
+    k = len(av)
+    cuts = np.zeros(k + 1, np.int64)
+    best = np.zeros(k + 1, np.int64)
+    lo, hi = 0.0, av.max() + w.sum()
+    _fill_mm(w, av, pin, hi, best)
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        if _fill_mm(w, av, pin, mid, cuts):
+            hi = mid
+            best[:] = cuts
+        else:
+            lo = mid
+    return best, hi
+
+
+def owner_order(w, k, avail, mark_pos, zone_idx, n, movable=(), eps=0.02):
+    """Capa sirali blok duzeni. mark_pos: {platform: tur konumu} = her platformun son seferinin son duragi
+    (capa); bloklar capa sirasina dizilir ve her blok kendi capasini icerir. zone_idx: {platform: kilitli
+    konumlar} (yalniz ucustakiler). movable: depodaki platformlar; biri baska bir sira konumuna tasininca
+    makespan esigi eps oranindan fazla dusuyorsa capasini birakip oraya eklenir (en yuklu blogun ucunu
+    devralir), yoksa kendi bolgesinde kalir. Hic seferi olmayan platformlar en iyi konuma eklenir.
+    Doner: (sira, pin)."""
+    avail = np.asarray(avail, float)
+    marks = dict(mark_pos)
+
+    def pins(order):
+        pin = np.full(n, -1, np.int64)
+        rank = {i: p for p, i in enumerate(order)}
+        for i, z in zone_idx.items():
+            pin[z] = rank[i]
+        for i, q in marks.items():
+            pin[q] = rank[i]
+        return pin
+
+    def thr(order):
+        return split_minmax_nb(w, avail[np.array(order)], pins(order))[1]
+
+    def best_pos(base, f):
+        bp = None
+        for p in range(len(base) + 1):
+            T = thr(base[:p] + [f] + base[p:])
+            if bp is None or T < bp[0] - 1e-9:
+                bp = (T, p)
+        return bp
+
+    order = [i for i, _ in sorted(marks.items(), key=lambda kv: kv[1])]
+    fresh = sorted((i for i in range(k) if i not in marks), key=lambda i: (avail[i], i))
+    if not order:
+        order = sorted(fresh)
+        return order, pins(order)
+    for f in fresh:
+        order.insert(best_pos(order, f)[1], f)
+    cur = thr(order)
+    for f in sorted((i for i in movable if i in marks), key=lambda i: (avail[i], i)):
+        base = [i for i in order if i != f]
+        keep = marks.pop(f)
+        T, p = best_pos(base, f)
+        if T < cur * (1.0 - eps):
+            order, cur = base[:p] + [f] + base[p:], T
+        else:
+            marks[f] = keep
+    return order, pins(order)
+
+
 def plan_from_sorties(sorties, X, Y, dx, dy, s, v, k, avail, t_swap):
     sorties = [np.asarray(r, np.int32) for r in sorties if len(r)]
     durs = [sortie_time(r, X, Y, dx, dy, s, v) for r in sorties]

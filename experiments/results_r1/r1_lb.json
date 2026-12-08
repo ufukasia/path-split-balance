@@ -1,0 +1,18 @@
+{
+ "syn1ha_lb": 4.3608651094441235,
+ "syn1ha_ratio_rowblock": 1.2390994062960847,
+ "syn1ha_ratio_psbb": 1.3063684953363164,
+ "osm1ha_lb": 5.3932145173516535,
+ "osm1ha_ratio_rowblock": 1.2195523843894398,
+ "osm1ha_ratio_psbb": 1.2084626190923065,
+ "osm2ha_lb": 6.474588320866576,
+ "osm2ha_ratio_rowblock": 1.1102424489169178,
+ "osm2ha_ratio_psbb": 1.1616752164683546,
+ "osm3ha_lb": 7.791236485329899,
+ "osm3ha_ratio_rowblock": 1.066049149912186,
+ "osm3ha_ratio_psbb": 1.1394155935290196,
+ "ratio_rowblock_max": 1.2390994062960847,
+ "ratio_rowblock_min": 1.066049149912186,
+ "ratio_psbb_max": 1.3063684953363164,
+ "ratio_psbb_min": 1.1394155935290196
+}

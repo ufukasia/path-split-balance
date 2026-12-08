@@ -252,18 +252,121 @@ def kd_regions(F, idx, w, k):
 # --------------------------------------------------------------------------
 # Kuresel PSB (yilan dev tur + optimal kasa bolme + atama)
 # --------------------------------------------------------------------------
-def psb_global(F, idx, svc, dem, v, Q, k, avail, t_bin):
-    """Doner: platform basina sefer listesi (global dugum indeksleri)."""
+def psb_global(F, idx, svc, dem, v, Q, k, avail, t_bin, contig=False, axis_fix=None, out=None):
+    """Doner: platform basina sefer listesi (global dugum indeksleri).
+    contig=True: seferler platformlara dev tur sirasinda bitisik bloklar halinde atanir.
+    axis_fix: dev tur ekseni sabitlenir; out (liste) verilirse secilen eksen out[0]'a yazilir."""
     idx = np.asarray(idx, np.int64)
     best = None
     st = (F.su0, F.sv0)
-    for axis in (0, 1):
+    for axis in ((0, 1) if axis_fix is None else (axis_fix,)):
         g = serpentine(F, idx, axis, st)
         trips = split_trips(F, g, v, svc, dem, Q, t_bin)
         durs = [rtime(F, t, v, svc) for t in trips]
-        own, mk = mt.assign(durs, k, avail, t_bin)
+        own, mk = (mt.assign_contig if contig else mt.assign)(durs, k, avail, t_bin)
         if best is None or mk < best[0]:
-            best = (mk, [[trips[q] for q in sorted(own[j])] for j in range(k)])
+            best = (mk, [[trips[q] for q in sorted(own[j])] for j in range(k)], axis)
+    if out is not None:
+        out[:] = [best[2]]
+    return best[1]
+
+
+def psb_blocks(F, idx, svc, dem, v, Q, k, avail, t_bin, axis_fix=None, out=None, pin=None, refine=2):
+    """Blok-once PSB (cakismaya duyarli): dev tur once dugum duzeyinde, musaitlige duyarli min-max
+    ile k BITISIK platform bloguna bolunur (Split), her blok kendi icinde kasa seferlerine en iyi
+    bicimde ayrilir, blok agirliklari gercek sefer sureleriyle olceklenip bolme yinelenir (Balance).
+    pin: dugum -> platform kilidi (surmekte olan seferlerin ayrim bolgesi). Platform j, j. blogu alir.
+    Doner: platform basina sefer listesi."""
+    idx = np.asarray(idx, np.int64)
+    avail = np.asarray(avail, float)
+    best = None
+    st = (F.su0, F.sv0)
+    for axis in ((0, 1) if axis_fix is None else (axis_fix,)):
+        g = serpentine(F, idx, axis, st)
+        U, V = F.U[g], F.V[g]
+        step = np.zeros(len(g))
+        if len(g) > 1:
+            step[:-1] = (np.abs(np.diff(U)) + np.abs(np.diff(V))) / v
+        dst = (np.abs(U - F.su0) + np.abs(V - F.sv0)) / v
+        w = svc[g] + step + (2.0 * dst + t_bin) * dem[g] / Q
+        pg = None if pin is None else pin[g]
+        cand = None
+        for _ in range(refine + 1):
+            cuts, _t = mt.split_minmax(w, k, avail, pg)
+            plan, durs = [], np.zeros(k)
+            for j in range(k):
+                seg = g[cuts[j]:cuts[j + 1]]
+                trips = split_trips(F, seg, v, svc, dem, Q, t_bin) if len(seg) else []
+                durs[j] = sum(rtime(F, t, v, svc) for t in trips) + t_bin * max(len(trips) - 1, 0)
+                plan.append(trips)
+            mk = max([avail[j] + durs[j] for j in range(k) if plan[j]] or [float(np.max(avail))])
+            if cand is None or mk < cand[0] - 1e-9:
+                cand = (mk, plan)
+            for j in range(k):
+                sw = w[cuts[j]:cuts[j + 1]].sum()
+                if sw > 0 and durs[j] > 0:
+                    w[cuts[j]:cuts[j + 1]] *= durs[j] / sw
+        if best is None or cand[0] < best[0]:
+            best = (cand[0], cand[1], axis)
+    if out is not None:
+        out[:] = [best[2]]
+    return best[1]
+
+
+def psb_owner(F, idx, svc, dem, v, Q, k, avail, t_bin, anchors, flying=(), axis_fix=None, out=None, zone=0.0,
+              refine=2, eps=0.02):
+    """Capa sirali blok-once PSB. anchors: {platform: agac} = her platformun son seferinin son duragi;
+    flying: ucustaki platformlar. Her blok sahibinin capasini icerir (bas devralma olamaz); depodaki platform
+    kendi bolgesinde kalir, ancak makespan'i eps'ten fazla dusuruyorsa en yuklu blogun ucuna tasinir.
+    zone > 0: ucustaki platformun capasinin zone yaricapindaki dugumler sahibine kilitli.
+    Doner: platform basina sefer listesi."""
+    idx = np.asarray(idx, np.int64)
+    avail = np.asarray(avail, float)
+    marks = np.array(sorted(set(int(a) for a in anchors.values())), np.int64)
+    extra = np.setdiff1d(marks, idx)
+    allidx = np.concatenate([idx, extra]) if len(extra) else idx
+    inpool = np.zeros(len(F.U), bool)
+    inpool[idx] = True
+    best = None
+    st = (F.su0, F.sv0)
+    for axis in ((0, 1) if axis_fix is None else (axis_fix,)):
+        g = serpentine(F, allidx, axis, st)
+        n = len(g)
+        pos = {int(node): q for q, node in enumerate(g)}
+        real = inpool[g]
+        U, V = F.U[g], F.V[g]
+        step = np.zeros(n)
+        if n > 1:
+            step[:-1] = (np.abs(np.diff(U)) + np.abs(np.diff(V))) / v
+        dst = (np.abs(U - F.su0) + np.abs(V - F.sv0)) / v
+        w = np.where(real, svc[g] + step + (2.0 * dst + t_bin) * dem[g] / Q, 0.0)
+        mark_pos = {i: pos[int(a)] for i, a in anchors.items()}
+        zone_idx = {i: np.where(np.hypot(U - F.U[a], V - F.V[a]) < zone)[0]
+                    for i, a in anchors.items() if i in flying} if zone > 0 else {}
+        order, pin = mt.owner_order(w, k, avail, mark_pos, zone_idx, n,
+                                    movable=[i for i in anchors if i not in flying], eps=eps)
+        av = avail[np.array(order)]
+        cand = None
+        for _ in range(refine + 1):
+            cuts, _t = mt.split_minmax_nb(w, av, pin)
+            plan, durs = [None] * k, np.zeros(k)
+            for p, i in enumerate(order):
+                seg = g[cuts[p]:cuts[p + 1]]
+                seg = seg[inpool[seg]]
+                trips = split_trips(F, seg, v, svc, dem, Q, t_bin) if len(seg) else []
+                durs[p] = sum(rtime(F, t, v, svc) for t in trips) + t_bin * max(len(trips) - 1, 0)
+                plan[i] = trips
+            mk = max([av[p] + durs[p] for p in range(k) if plan[order[p]]] or [float(np.max(avail))])
+            if cand is None or mk < cand[0] - 1e-9:
+                cand = (mk, plan)
+            for p in range(k):
+                sw = w[cuts[p]:cuts[p + 1]].sum()
+                if sw > 0 and durs[p] > 0:
+                    w[cuts[p]:cuts[p + 1]] *= durs[p] / sw
+        if best is None or cand[0] < best[0]:
+            best = (cand[0], cand[1], axis)
+    if out is not None:
+        out[:] = [best[2]]
     return best[1]
 
 

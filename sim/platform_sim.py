@@ -8,7 +8,7 @@ yandaki agac yuzlerinde olgun meyveyi tespit eder, koparir ve platformdaki kasay
 koyar (yere dusurme yok). Kasa dolunca (Q meyve) platform istasyona doner,
 kasa degisir (T_BIN). Ham meyve agacta kalir (sonraki gecis).
 
-Model ozeti (degerler ve kaynaklar: data/harvest_params.md):
+Model ozeti (degerler ve kaynaklar: paper2/data/harvest_params.md):
   * Bahce: Tall Spindle 0.9 m x 3.3 m (gercek OSM bahce sinirlari icinde ya da
     dikdortgen blok), %5 eksik agac, cesit bloklari (BLOCK_ROWS sira).
   * Meyve: agac basina NegBin(MU_FRUIT, K_FRUIT); yuzlere esit; olgunluk
@@ -56,6 +56,8 @@ P = dict(
     REC=0.85, PREC=0.88, P_SUCC=0.80, T_PICK=6.0, M_DRONES=4, T_STOP=20.0,
     V_PLAT=100.0, T_TURN=20.0,
     Q=2300.0, T_BIN=120.0,
+    # R1 model genisletmeleri (0 = kapali): degisken hasat suresi, sira araligi kilidi, istasyon kuyrugu
+    PICK_CV=0.0, PICK_TREE_SD=0.0, DRONE_SPLIT=0, ALLEY_LOCK=0, ALLEY_SEP=0.0, N_BAYS=0, X_WAIT=300.0,
 )
 
 
@@ -191,6 +193,21 @@ def make_planner(name, p=P):
     v, Q, tb = p["V_PLAT"], p["Q"], p["T_BIN"]
     if name in ("psb", "static") or name.startswith("delay"):
         return lambda F, s, d, k, av: mtr.solve(F, s, d, v, Q, k, av, tb, 0.0)[0]
+    if name in ("psb_c", "psb_cs"):
+        # psb_c: bitisik blok atamasi; psb_cs: ayrica dev tur adayi ilk planda secilir ve sabit kalir
+        tour = dict(fix=None, last=None, plans=0, flips=0)
+
+        def plan_c(F, s, d, k, av):
+            r, _, info = mtr.solve(F, s, d, v, Q, k, av, tb, 0.0, contig=True,
+                                   cand=(tour["fix"] if name == "psb_cs" else None))
+            tour["plans"] += 1
+            tour["flips"] += tour["last"] is not None and info["cand"] != tour["last"]
+            tour["last"] = info["cand"]
+            if tour["fix"] is None:
+                tour["fix"] = info["cand"]
+            return r
+        plan_c.tour = tour
+        return plan_c
     if name.startswith("psb_lns"):
         b = float(name[7:])
         return lambda F, s, d, k, av: mtr.solve(F, s, d, v, Q, k, av, tb, b)[0]
@@ -204,7 +221,7 @@ def make_planner(name, p=P):
                 return None
             return mtr.schedule(F, r["sorties"], v, s, k, av, tb)[0]
         return plan
-    if name in ("greedy", "rowblock"):
+    if name in ("greedy", "rowblock", "rowblock_r", "rowblock_rr", "psb_b", "psb_bp", "psb_bpa", "psb_bd", "psb_o", "psb_oz", "psb_x"):
         return None
     raise ValueError(name)
 
@@ -227,6 +244,53 @@ def rowblock_plan(F, idx, s, d, k, p=P):
         trips, cur, load = [], [], 0.0
         for q in g:
             if cur and load + d[q] > p["Q"]:
+                trips.append(np.array(cur, np.int64))
+                cur, load = [], 0.0
+            cur.append(int(q))
+            load += d[q]
+        if cur:
+            trips.append(np.array(cur, np.int64))
+        out.append(trips)
+    return out
+
+
+def band_of(F, idx, s, k):
+    """Sabit bantlar: baslangictaki hedef duraklar (idx) rowblock_plan ile AYNI
+    yilan sirasi ve ayni esit-is kesimiyle k banda bolunur (ilk plan statik sira
+    bantlariyla birebir ayni). Baslangicta hedef olmayan duraklar, sonradan ortaya
+    cikarsa, ayni araliktaki (yoksa en yakin araliktaki) en yakin hedef duragin
+    bandina ve hemen arkasina yerlesir. s: idx'e gore yerel hizmet suresi.
+    Doner: (bant, sira konumu), global indeksli."""
+    n = len(F.A)
+    g_loc = mtr.serpentine(F.sub(idx), None, 0)
+    cum = np.cumsum(s[g_loc]) / max(s.sum(), 1e-9)
+    grp = np.minimum((cum * k - 1e-9).astype(int), k - 1)
+    g = idx[g_loc]
+    band = np.zeros(n, np.int64)
+    pos = np.zeros(n, float)
+    band[g] = grp
+    pos[g] = np.arange(len(g))
+    rest = np.setdiff1d(np.arange(n), g)
+    if len(rest) and len(g):
+        Ag, Sg = F.A[g].astype(float), F.S[g]
+        for q in rest:
+            da = np.abs(Ag - F.A[q])
+            m = np.where(da == da.min())[0]
+            nn = m[np.argmin(np.abs(Sg[m] - F.S[q]))]
+            band[q] = grp[nn]
+            pos[q] = nn + 0.5
+    return band, pos
+
+
+def band_trips(band, pos, idx, d, k, Q):
+    """Sabit bantlarda yeniden planlama; idx ve donen seferler GLOBAL indeks, d global dizi."""
+    out = []
+    for j in range(k):
+        seq = idx[band[idx] == j]
+        seq = seq[np.argsort(pos[seq], kind="stable")]
+        trips, cur, load = [], [], 0.0
+        for q in seq:
+            if cur and load + d[q] > Q:
                 trips.append(np.array(cur, np.int64))
                 cur, load = [], 0.0
             cur.append(int(q))
@@ -262,7 +326,7 @@ def greedy_trip(F, pool, s, d, p=P):
 # --------------------------------------------------------------------------
 # Simulasyon
 # --------------------------------------------------------------------------
-def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
+def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False, curve=False):
     rng = np.random.default_rng(seed + 1000)
     F = o["F"]
     R, U = o["R"].copy(), o["U"].copy()
@@ -271,9 +335,14 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
     done = np.zeros(n, bool)
     reserved = np.zeros(n, bool)
     v, Q, tb = p["V_PLAT"], p["Q"], p["T_BIN"]
+    xstatic, xdelay = False, 0.0                # degerlendirme sonekleri: '+static' (yeniden planlama yok), '+d<L>' (gecikme L s)
+    if "+" in planner_name:
+        planner_name, suf = planner_name.split("+")
+        xstatic = suf == "static"
+        xdelay = float(suf[1:]) if suf.startswith("d") else 0.0
     planner = make_planner(planner_name, p)
-    delay = float(planner_name[5:]) if planner_name.startswith("delay") else 0.0
-    static = planner_name in ("static", "rowblock")
+    delay = (float(planner_name[5:]) if planner_name.startswith("delay") else 0.0) + xdelay
+    static = planner_name in ("static", "rowblock") or xstatic
     obs, ev = [], []
     sched = [[] for _ in range(k)]
     state = ["depot"] * k
@@ -285,6 +354,69 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
     picks = [] if log else None
     ripe_total = int(R.sum())
     failed = [False]
+    bands = [None]
+    tourb = [None]                           # blok-once PSB: sabitlenen dev tur adayi
+    cur_stops = [[] for _ in range(k)]       # surmekte olan seferin duraklari: (bitis ani, durak)
+    cur_esv = [[] for _ in range(k)]         # ayni duraklarin kalkis anindaki tahmini hizmet suresi
+    cv = [] if curve else None
+
+    # ---- R1 model genisletmeleri (hepsi varsayilan KAPALI; kapaliyken eski sonuc birebir) ----
+    # Ayri rastgele akis: meyve/tespit cekilisleri (rng) temel durumla ayni kalir (ortak rastgele sayilar).
+    rng2 = np.random.default_rng(seed + 2000)
+    cvp, tsd, split = float(p.get("PICK_CV", 0.0)), float(p.get("PICK_TREE_SD", 0.0)), bool(p.get("DRONE_SPLIT", 0))
+    var = cvp > 0 or tsd > 0 or split
+    # agac/durak duzeyi yavaslik carpani (ortalamasi 1 olan log-normal): tac yogunlugu, erisim zorlugu
+    tmult = np.exp(rng2.normal(-0.5 * tsd * tsd, tsd, n)) if tsd > 0 else np.ones(n)
+    nbay = int(p.get("N_BAYS", 0))
+    bay = np.zeros(max(nbay, 1))
+    st["wait_conf"] = 0.0
+    st["wait_bay"] = 0.0
+    st["n_conf"] = 0
+
+    def pick_time(att, f):
+        """Durakta toplama suresi [s]: denemeler M drone'a rastgele dagilir (DRONE_SPLIT), her deneme
+        suresi ortalamasi T_PICK, degisim katsayisi PICK_CV olan gamma; durak en yavas drone bitince biter."""
+        M = int(p["M_DRONES"])
+        if att <= 0:
+            return 0.0
+        cnt = rng2.multinomial(att, np.full(M, 1.0 / M)) if split else None
+
+        def tsum(c):
+            return float(rng2.gamma(c / (cvp * cvp), p["T_PICK"] * cvp * cvp)) if cvp > 0 else c * p["T_PICK"]
+        if cnt is None:
+            base = tsum(att) / M
+        else:
+            base = max(tsum(int(c)) for c in cnt if c > 0)
+        return base * float(tmult[f])
+
+    asep = float(p.get("ALLEY_SEP", 0.0))     # > 0: ayni aralikta asep [cm] icinde es zamanli hizmet yasak (yakinlik)
+    alock = bool(p.get("ALLEY_LOCK", 0)) or asep > 0
+    afull = bool(p.get("ALLEY_LOCK", 0))      # tam aralik kilidi (asep'ten baskin)
+    resv = {}                                # aralik -> [(t0, t1, platform)]
+
+    dbg = p.get("_DBG")                     # teshis: cakisma olaylari listesi (varsayilan yok)
+
+    def wait_conf(j, f, t0, dur, t_dep):
+        """Sira araligi kilidi: iki platform ayni sira araliginda ayni anda hizmet veremez (dar aralik,
+        kablolu drone'lar; gecis yok). Cakisma bitene kadar beklenir (sefer cikis sirasina gore rezervasyon).
+        Yakinlik modeli (ALLEY_SEP > 0, kilit kapali): yasak yalniz aralik boyunca asep icindeki duraklar icindir."""
+        a_ = int(F.A[f])
+        s_f = float(F.S[f])
+        lst = [r for r in resv.get(a_, []) if r[1] > t_dep]
+        s = t0
+        moved = True
+        while moved:
+            moved = False
+            for r in lst:
+                if r[2] != j and s < r[1] and s + dur > r[0] and (afull or abs(r[3] - s_f) < asep):
+                    if dbg is not None:
+                        dbg.append((t_dep, t0, j, int(f), a_, r[1] - s, r[2]))
+                    s = r[1]
+                    moved = True
+        lst.append((s, s + dur, j, s_f))
+        resv[a_] = lst
+        return s - t0
+
     byalley = {}
     for i in range(n):
         byalley.setdefault(int(F.A[i]), []).append(i)
@@ -315,8 +447,105 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
             return start
         av = np.array([max(0.0, (ret[j] + tb if state[j] == "flying" else now) - start) for j in range(k)])
         t0 = time.perf_counter()
-        if planner_name == "rowblock":
+        glob = False
+        if planner_name in ("rowblock", "rowblock_rr"):
             res = rowblock_plan(F, idx, svc_est(est[idx], p), dem_est(est[idx], p), k, p)
+        elif planner_name == "rowblock_r":
+            if bands[0] is None:
+                bands[0] = band_of(F, idx, svc_est(est[idx], p), k)
+            res = band_trips(bands[0][0], bands[0][1], idx, dem_est(est, p), k, Q)
+            glob = True
+        elif planner_name in ("psb_b", "psb_bp", "psb_bpa", "psb_bd"):
+            # blok-once PSB: tur adayi sabit; _bp: surmekte olan seferlerin araliklari o platforma kilitli;
+            # _bpa: ayrica blok sinirlari aralik sinirina oturtulur
+            pin = None
+            if planner_name in ("psb_bp", "psb_bpa") and alock:
+                own = {}
+                for i in range(k):
+                    if state[i] == "flying":
+                        for te, f in cur_stops[i]:
+                            if te > now:
+                                own[int(F.A[f])] = i
+                pin = np.array([own.get(int(a_), -1) for a_ in F.A[idx]], np.int64)
+            res, _mk, info = mtr.solve_blocks(F.sub(idx), svc_est(est[idx], p), dem_est(est[idx], p), v, Q, k, av, tb,
+                                              cand=tourb[0], pin=pin, snap=(0.25 if planner_name == "psb_bpa" else 0.0))
+            if tourb[0] is None:
+                tourb[0] = info["cand"]
+            if planner_name == "psb_bd" and alock:
+                # erteleme: kalkan platform, baska bir platformun taahhutlu (bitmemis) duraklarinin yasak
+                # bolgesine giren seferini erteler, blogundaki ilk temiz seferi one alir. Ayni anda kalkanlar
+                # sirayla islenir (oncekinin ilk seferi taahhut sayilir). Hepsi yasak bolgedeyse sira degismez.
+                com = {}
+                for i in range(k):
+                    if state[i] == "flying":
+                        for te, f in cur_stops[i]:
+                            if te > now:
+                                com.setdefault(int(F.A[f]), []).append(float(F.S[f]))
+
+                def hit(tr):
+                    for f in idx[np.asarray(tr, int)]:
+                        c = com.get(int(F.A[f]))
+                        if c and (afull or min(abs(x - F.S[f]) for x in c) < asep):
+                            return True
+                    return False
+
+                for jj in ids:
+                    if not res[jj]:
+                        continue
+                    fl = [hit(tr) for tr in res[jj]]
+                    if fl[0] and not all(fl):
+                        res[jj] = [tr for tr, h in zip(res[jj], fl) if not h] + [tr for tr, h in zip(res[jj], fl) if h]
+                        st["defer"] = st.get("defer", 0) + 1
+                    for f in idx[np.asarray(res[jj][0], int)]:
+                        com.setdefault(int(F.A[f]), []).append(float(F.S[f]))
+        elif planner_name in ("psb_o", "psb_oz"):
+            # capa sirali blok-once PSB; psb_oz ayrica capanin araligini sahibine kilitler
+            anc = {i: cur_stops[i][-1][1] for i in range(k) if cur_stops[i]}
+            fly = {i for i in range(k) if state[i] == "flying"}
+            res, _mk, info = mtr.solve_owner(F, idx, svc_est(est, p), dem_est(est, p), v, Q, k, av, tb, anc, fly,
+                                             cand=tourb[0], alley_pin=(planner_name == "psb_oz" and alock))
+            glob = True
+            if tourb[0] is None:
+                tourb[0] = info["cand"]
+        elif planner_name == "psb_x":
+            # dislama duyarli blok-once PSB: plan isteyen (ve depoda bekleyen) platformlar sirayla planlanir;
+            # her biri oncekilerin taahhutlu seferinin araligini dolu sayar. Bosalma zamani planlayicinin
+            # kendi tahminlerinden hesaplanir (gerceklesen sureler kullanilmaz).
+            glob = True
+            res = [[] for _ in range(k)]
+            svc_e, dem_e = svc_est(est, p), dem_est(est, p)
+            rel = {}
+            if alock:
+                for i in range(k):
+                    if state[i] == "flying":
+                        c, prev = now - start, -1
+                        for (te, f), e_f in zip(cur_stops[i], cur_esv[i]):
+                            if te > now:
+                                if prev >= 0 and F.A[prev] == F.A[f]:
+                                    c += abs(F.S[f] - F.S[prev]) / v
+                                c += e_f
+                                rel[int(F.A[f])] = max(rel.get(int(F.A[f]), 0.0), c)
+                                prev = f
+            todo = list(ids) + [i for i in range(k) if state[i] == "idle" and i not in ids]
+            pool_x, avx = idx, av.copy()
+            for jj in todo:
+                if len(pool_x) == 0:
+                    break
+                avx[jj] = 0.0
+                res[jj] = mtr.solve_excl(F, pool_x, svc_e, dem_e, v, Q, k, avx, tb, jj, rel, theta=p.get("X_WAIT", 300.0))
+                if res[jj]:
+                    first = res[jj][0]
+                    c, prev = mtr._dist_depot(int(first[0]), F.A, F.S, F.E0, F.E1, F.SE) / v, -1
+                    for f in first:
+                        f = int(f)
+                        if prev >= 0:
+                            c += mtr._dist(prev, f, F.A, F.S, F.E0, F.E1, F.turn, F.EE) / v
+                        c += svc_e[f]
+                        if alock:
+                            rel[int(F.A[f])] = max(rel.get(int(F.A[f]), 0.0), c)
+                        prev = f
+                    pool_x = pool_x[~np.isin(pool_x, first)]
+                    avx[jj] = F.rtime(first, v, svc_e) + tb
         else:
             res = planner(F.sub(idx), svc_est(est[idx], p), dem_est(est[idx], p), k, av)
         t_p = time.perf_counter() - t0 + delay
@@ -340,7 +569,7 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
             return end
         failed[0] = False
         for j in range(k):
-            sched[j] = [idx[np.asarray(r, int)] for r in res[j]]
+            sched[j] = [np.asarray(r, np.int64) for r in res[j]] if glob else [idx[np.asarray(r, int)] for r in res[j]]
         return end
 
     def depart(j, t):
@@ -355,7 +584,11 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
         st["trips"] += 1
         tt, load, cur = 0.0, 0.0, -1
         pth = [(t, -1)]
+        prev_stops = cur_stops[j]
+        cur_stops[j] = []
+        cur_esv[j] = []
         for f in route:
+            e_f = float(svc_est(est[f], p))            # planlayicinin kalkis anindaki hizmet suresi tahmini
             dist = mtr._dist_depot(f, F.A, F.S, F.E0, F.E1, F.SE) if cur < 0 else \
                 mtr._dist(cur, f, F.A, F.S, F.E0, F.E1, F.turn, F.EE)
             if load >= Q:
@@ -380,7 +613,12 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
                 ok_u = int(min(room - ok_r, round(ok_u * frac)))
                 st["partial"] += 1
             att = int(round((det + fp) * frac))
-            dt = p["T_STOP"] + p["T_PICK"] * att / p["M_DRONES"]
+            dt = p["T_STOP"] + (pick_time(att, f) if var else p["T_PICK"] * att / p["M_DRONES"])
+            if alock:
+                wc = wait_conf(j, f, t + tt, dt, t)
+                tt += wc
+                st["wait_conf"] += wc
+                st["n_conf"] += wc > 0
             pth.append((t + tt, f))
             tt += dt
             st["service_s"] += dt
@@ -392,12 +630,19 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
             load += ok_r + ok_u
             if picks is not None:
                 picks.append((round(t + tt, 1), int(f), int(ok_r), int(ok_u), int(j)))
+            if cv is not None:
+                cv.append((t + tt, int(ok_r)))
+            cur_stops[j].append((t + tt, f))
+            cur_esv[j].append(e_f)
             pth.append((t + tt, f))
             if frac < 1.0:
                 heapq.heappush(obs, (t + tt, f, float(R[f])))
                 break
             done[f] = True
             est[f] = 0.0
+        if not cur_stops[j]:
+            cur_stops[j] = prev_stops                 # duraksiz sefer: capa onceki seferde kalir
+            cur_esv[j] = [0.0] * len(prev_stops)
         back = mtr._dist_depot(cur, F.A, F.S, F.E0, F.E1, F.SE) if cur >= 0 else 0.0
         tt += back / v
         st["travel_s"] += back / v
@@ -420,12 +665,18 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
         if t_now > max_time:
             break
         state[j] = "depot"
+        t_srv = t_now
+        if nbay:                                   # kasa degisim noktasi sayisi sinirli: ilk gelen ilk hizmet
+            b = int(np.argmin(bay))
+            t_srv = max(t_now, float(bay[b]))
+            bay[b] = t_srv + tb
+            st["wait_bay"] += t_srv - t_now
         if static:
-            dep = t_now + tb
+            dep = t_srv + tb
         else:
             end = plan(t_now, [j])
-            dep = max(t_now + tb, end)
-            st["wait_plan"] += max(0.0, end - (t_now + tb))
+            dep = max(t_srv + tb, end)
+            st["wait_plan"] += max(0.0, end - (t_srv + tb))
         depart(j, dep)
         if not static:
             for i in range(k):
@@ -440,6 +691,12 @@ def simulate(o, k, planner_name, seed=1, p=P, max_time=24 * 3600.0, log=False):
     st["recall"] = st["picked"] / max(1, ripe_total)
     st["precision"] = st["picked"] / max(1, st["picked"] + st["unripe_picked"])
     st["nodes"] = n
+    if hasattr(planner, "tour"):
+        st["tour_plans"], st["tour_flips"] = int(planner.tour["plans"]), int(planner.tour["flips"])
+    if cv is not None:
+        cv.sort()
+        st["curve_t"] = [round(c[0], 1) for c in cv]
+        st["curve_r"] = [int(x) for x in np.cumsum([c[1] for c in cv])]
     if log:
         st["trace"] = trace
         st["picks"] = picks
